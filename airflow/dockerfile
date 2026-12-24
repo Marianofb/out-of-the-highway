@@ -1,0 +1,10 @@
+FROM apache/airflow:3.4.0
+
+#We are take able to use the requirements.txt from the root folder because of the context use on the compose (context:..) 
+ADD requirements.txt .
+
+RUN pip install apache-airflow==${AIRFLOW_VERSION} -r requirements.txt
+
+COPY src/ /opt/airflow/src/
+
+ENV PYTHONPATH=/opt/airflow/src

@@ -1,0 +1,5 @@
+#py -3.13
+polars==1.43.2
+psycopg[binary]==3.3.4
+pandera[polars]==0.33.1
+pytest==9.2.0

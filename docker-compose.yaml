@@ -1,0 +1,117 @@
+include:
+  - airflow\docker-compose.yaml
+
+services:
+  warehouse:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_WAREHOUSE_DB}
+      TZ: UTC
+    volumes:
+      - ./init-warehouse-db:/docker-entrypoint-initdb.d
+      - ${POSTGRES_WAREHOUSE_DB}:/var/lib/postgresql
+    ports:
+      - "${POSTGRES_WAREHOUSE_PORT}:5432"
+    networks:
+      - warehouse_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  client:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_CLIENT_DB}
+      TZ: UTC
+    volumes:
+      - ./init-client-db:/docker-entrypoint-initdb.d
+      - ${POSTGRES_CLIENT_DB}:/var/lib/postgresql
+    ports:
+      - "${POSTGRES_CLIENT_PORT}:5432"
+    networks:
+      - client_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      
+  test_warehouse:
+    image: postgres:18
+    profiles: 
+      - test
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_TEST_WAREHOUSE_DB}
+      TZ: UTC
+    volumes:
+      - ./init-warehouse-db:/docker-entrypoint-initdb.d
+      - ${POSTGRES_TEST_WAREHOUSE_DB}:/var/lib/postgresql
+    ports:
+      - "${POSTGRES_TEST_WAREHOUSE_PORT}:5432"
+    networks:
+      - test_warehouse_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  test_client:
+    image: postgres:18
+    profiles:
+      - test
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_TEST_CLIENT_DB}
+      TZ: UTC
+    volumes:
+      - ./init-client-db:/docker-entrypoint-initdb.d
+      - ${POSTGRES_TEST_CLIENT_DB}:/var/lib/postgresql
+    ports:
+      - "${POSTGRES_TEST_CLIENT_PORT}:5432"
+    networks:
+      - test_client_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+  
+  app:
+    build: .
+    profiles:
+      - manual
+    networks:
+      - warehouse_net
+      - client_net  
+      - test_warehouse_net
+      - test_client_net
+    environment:
+      WAREHOUSE_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@warehouse:5432/${POSTGRES_WAREHOUSE_DB}
+      CLIENT_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@client:5432/${POSTGRES_CLIENT_DB}
+    depends_on:
+      warehouse:
+        condition: service_healthy
+      client:
+        condition: service_healthy
+
+networks:
+  warehouse_net:
+  client_net:
+  test_warehouse_net:
+  test_client_net:
+
+volumes:
+  warehouse_db:
+  client_db:
+  test_warehouse_db:
+  test_client_db:
