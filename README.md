@@ -1,6 +1,16 @@
-# Out On The Highway
+# Out of the Highway
 
-Incremental batch pipeline for a last-mile delivery company: it extracts deliveries from an operational database, validates them, splits them into trip and delivery facts, and publishes daily KPIs. Orchestrated with Airflow, fully containerized, and covered by unit and integration tests.
+## Context
+
+_Out of the Highway_ is a fictional last-mile delivery company. Every day its drivers leave the depots, run their routes and deliver packages to client companies across several zones and regions. <!-- TODO: one line on why the name -->
+
+Its operational system records one row per delivery, and the trip data (driver, vehicle, km, fuel, cost) is repeated on every delivery of the same trip. The data arrives with errors: impossible values, unknown vehicle types, package counts that don't add up. Operations needs reliable daily numbers: cost per km, fuel use, on-time and first-attempt delivery rates, returns and damaged packages.
+
+This project is the data pipeline that turns that raw operational data into those numbers.
+
+## What it does
+
+Incremental batch pipeline: it extracts new and updated deliveries from the operational database, validates them, splits them into trip and delivery facts, and publishes daily KPIs. Orchestrated with Airflow, fully containerized, and covered by unit and integration tests.
 
 **Stack:** Python · Polars · PostgreSQL · Pandera · Airflow · Docker Compose · pytest
 
@@ -37,13 +47,13 @@ flowchart LR
     S -. "advance watermark last" .-> C
 ```
 
-| Layer | Objects | Grain |
-|---|---|---|
-| Source | `deliveries` | 1 row per delivery, trip attributes repeated |
-| Core | `fact_trips`, `fact_deliveries` | 1 row per trip / per delivery |
-| Quarantine | `quarantine_deliveries` | source rows that failed validation |
-| Mart | `trips_day`, `deliveries_day` (materialized views) | day × dimensions, additive totals only |
-| KPIs | `trips_kpis`, `deliveries_kpis` (views) | ratios computed on top of the marts |
+| Layer      | Objects                                            | Grain                                        |
+| ---------- | -------------------------------------------------- | -------------------------------------------- |
+| Source     | `deliveries`                                       | 1 row per delivery, trip attributes repeated |
+| Core       | `fact_trips`, `fact_deliveries`                    | 1 row per trip / per delivery                |
+| Quarantine | `quarantine_deliveries`                            | source rows that failed validation           |
+| Mart       | `trips_day`, `deliveries_day` (materialized views) | day × dimensions, additive totals only       |
+| KPIs       | `trips_kpis`, `deliveries_kpis` (views)            | ratios computed on top of the marts          |
 
 ### Airflow DAG
 
@@ -58,7 +68,7 @@ seed → update → etl
 1. Read the watermark from `control_table`.
 2. Extract rows with `updated_at >= watermark`.
 3. Validate with Pandera; invalid rows are set apart for quarantine.
-4. **Reconcile:** extracted = valid + quarantined, checked *before* any write.
+4. **Reconcile:** extracted = valid + quarantined, checked _before_ any write.
 5. In one transaction: upsert `fact_trips`, then `fact_deliveries` (linked by surrogate key `trip_key`), write quarantine and advance the watermark.
 6. Refresh the materialized views.
 
@@ -89,11 +99,11 @@ tests/
 
 - **Unit (7):** valid row passes, invalid rows are caught, quarantine count, split deduplication, reconciliation pass and raise (including interleaved invalid rows).
 - **Integration (5):** the real pipeline function runs against two disposable Postgres containers (`test_client`, `test_warehouse`), with expected row counts asserted:
-    - mixed batch (valid + invalid)
-    - empty source (nothing written, watermark unchanged)
-    - all rows invalid (only quarantine)
-    - all rows valid
-    - same input three times (idempotency)
+  - mixed batch (valid + invalid)
+  - empty source (nothing written, watermark unchanged)
+  - all rows invalid (only quarantine)
+  - all rows valid
+  - same input three times (idempotency)
 - The integration fixtures redirect the connection env vars with `monkeypatch`, abort if a URL doesn't point to a `test_` database, and reset every table and the watermark before each test.
 
 ---
@@ -147,6 +157,7 @@ pytest
 
 - A quarantined row that later arrives corrected lands in the facts but stays in quarantine.
 - Ratios over nullable columns (`km_planned`, `fuel_liters`, `weight_kg`) sum the numerator and the denominator over different trips.
+
 ## Roadmap
 
 - [ ] Daily report with KPIs and pipeline health metrics
