@@ -1,3 +1,4 @@
+import psycopg
 import polars as pl
 import database 
 import queries
@@ -5,30 +6,36 @@ import validation
 import config
 
 def split_deliveries_write_and_refresh(conflict_key:str):
-    #Getting the data from the source database
-    df_control_table:pl.DataFrame = get_df_control_table()
-    df_deliveries:pl.DataFrame = get_deliveries_df(df_control_table)
-    df_valid_deliveries = validation.schema_deliveries_df().validate(check_obj=df_deliveries, lazy=True)
-    df_quarantine_deliveries = build_df_quarantine_deliveries(df_deliveries, df_valid_deliveries, conflict_key)
-    reconcile_deliveries(df_deliveries, df_valid_deliveries, df_quarantine_deliveries)
-    update_quarantine_deliveries(df_quarantine_deliveries)
-    df_fact_trips = build_df_fact_trips(df_valid_deliveries)
-    update_fact_trips(df_fact_trips)
-    df_fact_deliveries = build_df_fact_deliveries(df_valid_deliveries)
-    update_fact_deliveries(df_fact_deliveries)
-    #The waterkmark update is run at the end of the process to be sure we saved the timestamp from the last record
-    update_control_table_watermark(df_deliveries)
-    refresh_mat_views()
+    with database.get_connection("WAREHOUSE_DATABASE_URL") as conn_warehouse:
+        df_control_table:pl.DataFrame = get_df_control_table(conn_warehouse)
+
+    with database.get_connection("CLIENT_DATABASE_URL") as conn_client:
+        df_deliveries:pl.DataFrame = get_deliveries_df(conn_client, df_control_table)
+
+    with database.get_connection("WAREHOUSE_DATABASE_URL") as conn_warehouse:
+        df_valid_deliveries = validation.schema_deliveries_df().validate(check_obj=df_deliveries, lazy=True)
+        df_quarantine_deliveries = build_df_quarantine_deliveries(df_deliveries, df_valid_deliveries, conflict_key)
+        reconcile_deliveries(df_deliveries, df_valid_deliveries, df_quarantine_deliveries)
+        update_quarantine_deliveries(conn_warehouse, df_quarantine_deliveries)
+        df_fact_trips = build_df_fact_trips(df_valid_deliveries)
+        update_fact_trips(conn_warehouse, df_fact_trips)
+        df_fact_deliveries = build_df_fact_deliveries(conn_warehouse, df_valid_deliveries)
+        update_fact_deliveries(conn_warehouse, df_fact_deliveries)
+        update_control_table_watermark(conn_warehouse, df_deliveries)
+    
+    with database.get_connection("WAREHOUSE_DATABASE_URL") as conn_warehouse:
+        refresh_mat_views(conn_warehouse)
+
 
 def reconcile_deliveries(df_deliveries:pl.DataFrame, df_valid_deliveries:pl.DataFrame, df_quarantine:pl.DataFrame):
     df_union : pl.DataFrame = pl.concat([df_valid_deliveries, df_quarantine])
     if (df_deliveries.height != df_union.height):
         raise ValueError("valid_deliveries + quarantine do not add up to source_deliveries")
     
-def refresh_mat_views():
+def refresh_mat_views(conn_warehouse:psycopg.Connection):
     for mat_view in config.materialized_views:
         query = queries.generate_refresh_matview_query(mat_view)
-        database.execute(db_url_env='WAREHOUSE_DATABASE_URL', params=None, query=query)
+        conn_warehouse.execute(params=None, query=query)
 
 def build_df_fact_trips(df_valid_deliveries:pl.DataFrame) -> pl.DataFrame:
     if(df_valid_deliveries.is_empty()):
@@ -57,8 +64,8 @@ def build_df_fact_trips(df_valid_deliveries:pl.DataFrame) -> pl.DataFrame:
 
     return df_fact_trips
 
-def build_df_fact_deliveries(df_valid_deliveries:pl.DataFrame) -> pl.DataFrame:
-    df_mapped_fact_trips_keys:pl.DataFrame = get_df_fact_trips_keys()
+def build_df_fact_deliveries(conn_warehouse : psycopg.Connection, df_valid_deliveries:pl.DataFrame) -> pl.DataFrame:
+    df_mapped_fact_trips_keys:pl.DataFrame = get_df_fact_trips_keys(conn_warehouse)
 
     if (df_valid_deliveries.is_empty() or df_mapped_fact_trips_keys.is_empty()):
         return df_valid_deliveries
@@ -90,70 +97,70 @@ def build_df_quarantine_deliveries(df_deliveries:pl.DataFrame, df_valid_deliveri
     df_quarantine_deliveries:pl.DataFrame = df_deliveries.join(other=df_valid_deliveries, on=conflict_key,how='anti')
     return df_quarantine_deliveries
 
-def update_fact_trips(df_fact_trips:pl.DataFrame):
+def update_fact_trips(conn_warehouse:psycopg.Connection, df_fact_trips:pl.DataFrame):
     if(df_fact_trips.is_empty()):
         return None
     
     #Insert the desired columns to the trips table
     df_trips_list_dicts = df_fact_trips.to_dicts()
     query_fact_trips = queries.generate_insert_query_list_dictionaries(table_name=config.table_fact_trips, list_dictionaries=df_trips_list_dicts, conflict_key=config.conflict_key_trips)
-    database.executemany('WAREHOUSE_DATABASE_URL', query_fact_trips, df_trips_list_dicts)
-
-def update_fact_deliveries(df_fact_deliveries:pl.DataFrame):
+    conn_warehouse.cursor().executemany(query_fact_trips, df_trips_list_dicts)
+    
+def update_fact_deliveries(conn_warehouse:psycopg.Connection, df_fact_deliveries:pl.DataFrame):
     if(df_fact_deliveries.is_empty()):
             return None
     
     df_deliveries_list_dicts = df_fact_deliveries.to_dicts()
     query_fact_deliveries = queries.generate_insert_query_list_dictionaries(table_name=config.table_fact_deliveries, list_dictionaries=df_deliveries_list_dicts, conflict_key=config.conflict_key_deliveries)
     #Using the lists of dictionaries and the querys generated to insert each dataframe into their own table
-    database.executemany('WAREHOUSE_DATABASE_URL', query_fact_deliveries, df_deliveries_list_dicts)
+    conn_warehouse.cursor().executemany(query_fact_deliveries, df_deliveries_list_dicts)
 
-def update_quarantine_deliveries(df_quarantine_deliveries:pl.DataFrame) -> pl.DataFrame:
+def update_quarantine_deliveries(conn_warehouse:psycopg.Connection, df_quarantine_deliveries:pl.DataFrame) -> pl.DataFrame:
     if(df_quarantine_deliveries.is_empty()):
         return None
     
     df_quarantine_deliveries_list_dicts = df_quarantine_deliveries.to_dicts()
     query_quarantine_deliveries = queries.generate_insert_query_list_dictionaries(table_name=config.table_quarantine_deliveries_table, list_dictionaries=df_quarantine_deliveries_list_dicts, conflict_key=config.conflict_key_deliveries)
     #Using the lists of dictionaries and the querys generated to insert each dataframe into their own table
-    database.executemany('WAREHOUSE_DATABASE_URL', query_quarantine_deliveries, df_quarantine_deliveries_list_dicts)
+    conn_warehouse.cursor().executemany(query_quarantine_deliveries, df_quarantine_deliveries_list_dicts)
 
     return df_quarantine_deliveries
 
-def update_control_table_watermark(df_deliveries_table:pl.DataFrame):
+def update_control_table_watermark(conn_warehouse: psycopg.Connection, df_deliveries_table:pl.DataFrame):
     if(df_deliveries_table.is_empty()):
         return None
     
     updated_at = get_deliveries_last_timestamp(df_deliveries_table)
     query = queries.generate_update_where(table_name=config.table_control_table, column_update='last_timestamp_watermark', column_condtion='id', operator='=')
-    database.execute('WAREHOUSE_DATABASE_URL', query=query, params=(updated_at, 1))
+    conn_warehouse.execute(query=query, params=(updated_at, 1))
 
-def get_df_fact_trips_keys() -> pl.DataFrame:
+def get_df_fact_trips_keys(conn_warehouse: psycopg.Connection) -> pl.DataFrame:
     #Mapping the trips keys and ids to join with the deliveries table so we can get the trip_key and assign it to the fact_deliveries foreign key
     trip_columns = ['trip_key', 'trip_id']
     df_mapped_fact_trips_keys = pl.read_database(
         query=queries.generate_select_columns(config.table_fact_trips, trip_columns),
-        connection=database.get_connection('WAREHOUSE_DATABASE_URL'),
+        connection=conn_warehouse,
     )
 
     return df_mapped_fact_trips_keys
 
-def get_deliveries_df(df_control_table:pl.DataFrame) -> pl.DataFrame:
+def get_deliveries_df(conn_client: psycopg.Connection, df_control_table:pl.DataFrame) -> pl.DataFrame:
     if(df_control_table.is_empty()):
         return df_control_table
     
     control_table_watermark = get_control_table_watermark(df_control_table)
     df_deliveries = pl.read_database(
                     query=queries.generate_select_all_where(config.table_deliveries, "updated_at >= %(control_table_watermark)s"),
-                    connection=database.get_connection('CLIENT_DATABASE_URL'),
+                    connection=conn_client,
                     execute_options={"params": {"control_table_watermark": control_table_watermark}}
         )
 
     return df_deliveries
 
-def get_df_control_table() -> pl.DataFrame:
+def get_df_control_table(conn_warehouse: psycopg.Connection) -> pl.DataFrame:
     df_control_table = pl.read_database(
         query=queries.generate_select_all(config.table_control_table),
-        connection=database.get_connection('WAREHOUSE_DATABASE_URL'),
+        connection=conn_warehouse,
     )
     return df_control_table
 
