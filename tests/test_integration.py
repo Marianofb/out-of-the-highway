@@ -123,7 +123,7 @@ def test_pipeline_two_times_same_input(test_clean_test_dbs, test_client_db, test
             {**valid_delivery, "trip_id" : "T1","delivery_id": "D30"},
             {**valid_delivery, "trip_id" : "T2","delivery_id": "D31"},
             {**valid_delivery, "trip_id" : "T2","delivery_id": "D32"},
-            {**valid_delivery, "trip_id" : "T3","delivery_id": "33"}, 
+            {**valid_delivery, "trip_id" : "T3","delivery_id": "D33"}, 
         ]
 
     with database.get_connection("CLIENT_DATABASE_URL") as conn_client:    
