@@ -14,7 +14,7 @@ def valid_delivery() -> dict:
                 "client_company_id" : "CLI-RETAIL",
                 "driver_id" : "DRV-003",
                 "vehicle_id" : "VH-02",
-                "vehicle_type" : "Chevrolet Silverado 1500",
+                "vehicle_type" : "small_van",
                 "packages_assigned" : 95,
                 "packages_delivered" : 46,
                 "packages_returned" : 46,

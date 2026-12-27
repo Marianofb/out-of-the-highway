@@ -1,3 +1,5 @@
+import random
+
 #Table Names
 table_deliveries = 'deliveries'
 table_fact_trips = 'fact_trips'
@@ -18,8 +20,51 @@ conflict_key_trips = 'trip_id'
 #Categories List
 depot_list = ['DEP-CABA', 'DEP-ROS', 'DEP-COR', 'DEP-MZA', 'DEP-LP']
 driver_list = ['DRV-001', 'DRV-002', 'DRV-003', 'DRV-004', 'DRV-005', 'DRV-006']
-vehicle_list = ['VH-01', 'VH-02', 'VH-03', 'VH-04', 'VH-05', 'VH-06', 'VH-07', 'VH-08']
-vehicle_type_list = ['Ford F-150', 'Chevrolet Silverado 1500', 'Ram 1500']
+
+#Vehicles
+VEHICLE_PROFILE = {
+    "small_van": {
+        "distance_min_max_km": (30, 250),
+        "km_per_liter": 12,
+        "cost_per_km": 120,
+        "fixed_cost": 3000,
+        "max_kg": 600,
+        "max_volume": 3,
+    },
+    "large_van": {
+        "distance_min_max_km": (80, 600),
+        "km_per_liter": 9,
+        "cost_per_km": 180,
+        "fixed_cost": 6000,
+        "max_kg": 1400,
+        "max_volume": 10,
+    },
+    "truck": {
+        "distance_min_max_km": (200, 1400),
+        "km_per_liter": 3.5,
+        "cost_per_km": 350,
+        "fixed_cost": 15000,
+        "max_kg": 8000,
+        "max_volume": 40,
+    },
+}
+FUEL_PRICE_PER_LITER = 1200
+
+#Each vehicle always has the same type
+VEHICLE_TYPE_BY_ID = {
+    "VH-01": "small_van",
+    "VH-02": "small_van",
+    "VH-03": "small_van",
+    "VH-04": "large_van",
+    "VH-05": "large_van",
+    "VH-06": "large_van",
+    "VH-07": "truck",
+    "VH-08": "truck",
+}
+
+vehicle_list = list(VEHICLE_TYPE_BY_ID)
+vehicle_type_list = list(VEHICLE_PROFILE)
+
 zone_list = ['ZONE-NORTE', 'ZONE-SUR', 'ZONE-ESTE', 'ZONE-OESTE', 'ZONE-CENTRO']
 region_list = ['REG-AMBA', 'REG-LITORAL', 'REG-CUYO']
 client_company_list = ['CLI-MELI', 'CLI-FARMA', 'CLI-RETAIL', 'CLI-FRIO']

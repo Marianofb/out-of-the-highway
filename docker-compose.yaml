@@ -1,5 +1,5 @@
 include:
-  - airflow\docker-compose.yaml
+  - airflow/docker-compose.yaml
 
 services:
   warehouse:
@@ -92,9 +92,7 @@ services:
       - manual
     networks:
       - warehouse_net
-      - client_net  
-      - test_warehouse_net
-      - test_client_net
+      - client_net
     environment:
       WAREHOUSE_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@warehouse:5432/${POSTGRES_WAREHOUSE_DB}
       CLIENT_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@client:5432/${POSTGRES_CLIENT_DB}

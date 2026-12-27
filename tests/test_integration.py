@@ -99,7 +99,7 @@ def test_pipeline_valid_input(test_clean_test_dbs, test_client_db, test_warehous
             {**valid_delivery, "trip_id" : "T1","delivery_id": "D30"},
             {**valid_delivery, "trip_id" : "T2","delivery_id": "D31"},
             {**valid_delivery, "trip_id" : "T2","delivery_id": "D32"},
-            {**valid_delivery, "trip_id" : "T3","delivery_id": "33"}, 
+            {**valid_delivery, "trip_id" : "T3","delivery_id": "D33"}, 
         ]
     with database.get_connection("CLIENT_DATABASE_URL") as conn_client:    
         query = queries.generate_insert_query_list_dictionaries(table_name=config.table_deliveries, list_dictionaries=list_dictionaries, conflict_key=config.conflict_key_deliveries)

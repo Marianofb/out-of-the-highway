@@ -91,12 +91,12 @@ def schema_deliveries_df() -> pa.DataFrameSchema:
             "packages_returned": pa.Column(
                 dtype=pl.Int64,      
                 nullable=False,        
-                checks=pa.Check.ge(1),
+                checks=pa.Check.ge(0),
             ),
             "packages_damaged": pa.Column(
                 dtype=pl.Int64,      
                 nullable=False,       
-                checks=pa.Check.ge(1),
+                checks=pa.Check.ge(0),
             ),
             "delivery_attempts": pa.Column(
                 dtype=pl.Int64,      
