@@ -1,18 +1,24 @@
 # Out of the Highway
 
+[![CI](https://github.com/Marianofb/out-of-the-highway/actions/workflows/ci.yaml/badge.svg)](https://github.com/Marianofb/out-of-the-highway/actions/workflows/ci.yaml)
+
 ## Context
 
-_Out of the Highway_ is a fictional last-mile delivery company. Every day its drivers leave the depots, run their routes and deliver packages to client companies across several zones and regions. <!-- TODO: one line on why the name -->
+_Out of the Highway_ is a fictional last-mile logistics coordinator. It owns no trucks and employs no drivers: it sells delivery service to its clients (e-commerce, pharma, retail) and subcontracts the carriers that move the packages. Its margin is the gap between the two.
 
-Its operational system records one row per delivery, and the trip data (driver, vehicle, km, fuel, cost) is repeated on every delivery of the same trip. The data arrives with errors: impossible values, unknown vehicle types, package counts that don't add up. Operations needs reliable daily numbers: cost per km, fuel use, on-time and first-attempt delivery rates, returns and damaged packages.
+It doesn't see the operation directly, only the data the carriers' system emits, and that data decides whether it meets its service levels, which carriers it keeps and what each delivery really costs. The data has three problems:
 
-This project is the data pipeline that turns that raw operational data into those numbers.
+- **Wrong shape.** One row per delivery, with the trip data (driver, vehicle, km, fuel, cost) repeated on each one. Summing trip cost directly counts it once per delivery.
+- **Third-party quality.** Unknown IDs, impossible values and package counts that don't add up can't be prevented at the source.
+- **It keeps changing.** New deliveries arrive and existing ones are updated.
+
+This project is the pipeline that turns it into reliable daily numbers: cost per km, on-time and first-attempt rates, returns and damaged packages.
 
 ## What it does
 
-Incremental batch pipeline: it extracts new and updated deliveries from the operational database, validates them, splits them into trip and delivery facts, and publishes daily KPIs. Orchestrated with Airflow, fully containerized, and covered by unit and integration tests.
+Incremental batch pipeline: it extracts new and updated deliveries from the operational database, validates them, splits them into trip and delivery facts, and publishes daily KPIs. Orchestrated with Airflow, fully containerized, and covered by unit and integration tests that run on every push.
 
-**Stack:** Python · Polars · PostgreSQL · Pandera · Airflow · Docker Compose · pytest
+**Stack:** Python · Polars · PostgreSQL · Pandera · Airflow · Docker Compose · pytest · GitHub Actions
 
 ---
 
@@ -79,10 +85,11 @@ seed → update → etl
 - **Recovery by design.** The watermark advances only after every write succeeded, and all writes are idempotent upserts (`ON CONFLICT DO UPDATE`). An interrupted run is safely redone by the next one: no duplicates, no lost rows.
 - **Historical backfill.** The watermark starts at `1900-01-01`, so the first run loads the full history and later runs are incremental. `>=` instead of `>` so rows sharing the boundary timestamp aren't skipped; the upsert absorbs the overlap.
 - **Split by grain.** The source repeats trip attributes on every delivery. Storing trips once avoids the fan-out that would multiply trip costs when aggregating deliveries.
-- **Quarantine instead of failing.** Rows that break the data contract (types, ranges, allowed values, cross-field rules such as delivered + returned + damaged ≤ assigned) are stored apart for inspection. One bad row doesn't stop the pipeline.
+- **Dimensional model without dimension tables.** Two facts at different grains, linked by a surrogate key, each with its measures and business keys. It isn't a star schema on purpose: the source only sends IDs (driver, depot, zone, client) with no attributes behind them, so a `dim_driver` would be a table with a single useful column. The IDs stay in the facts as degenerate dimensions, and become real dimensions when there is something to describe.
+- **Quarantine instead of failing.** Rows that break the data contract (types, ranges, allowed values, cross-field rules such as delivered + returned + damaged = assigned) are stored apart for inspection. One bad row doesn't stop the pipeline.
 - **Reconciliation check.** Before writing, the pipeline asserts that extracted = valid + quarantined row counts. A mismatch raises, nothing is written and the watermark doesn't move.
 - **Additive marts, ratios on top.** The materialized views store only sums and counts; KPI views divide them (`NULLIF` guards division by zero). Totals can be re-aggregated to any date range (`SUM(a) / SUM(b)`); stored ratios can't.
-- **Transformation separated from loading.** `build_*` functions transform DataFrames with no database access; `update_*` functions load the results into the warehouse. Both are tested: transformations with unit tests, loads with integration tests against a real Postgres.
+- **Transformation separated from loading.** `build_*` functions transform DataFrames; `update_*` functions load the results into the warehouse. Both are tested: transformations with unit tests, loads with integration tests against a real Postgres.
 - **All-or-nothing loads.** Facts, quarantine and watermark are written in a single transaction. If any step fails, nothing is committed and the next run starts from the same point.
 - **Polars over Spark.** The data volume fits in one machine; a distributed engine would add cost and complexity without benefit.
 
@@ -103,14 +110,15 @@ tests/
   - empty source (nothing written, watermark unchanged)
   - all rows invalid (only quarantine)
   - all rows valid
-  - same input three times (idempotency)
+  - same input twice (idempotency)
 - The integration fixtures redirect the connection env vars with `monkeypatch`, abort if a URL doesn't point to a `test_` database, and reset every table and the watermark before each test.
+- **CI:** GitHub Actions runs the full suite on every push and pull request, against the same two test databases started from the Compose file.
 
 ---
 
 ## Running it
 
-**Requirements:** Docker with Docker Compose, Python 3.x <!-- TODO: exact version --> for the tests.
+**Requirements:** Docker with Docker Compose, Python 3.13 for the tests.
 
 ```bash
 git clone https://github.com/Marianofb/out-of-the-highway.git
@@ -122,14 +130,15 @@ cp airflow/.env.example airflow/.env
 docker compose up -d --build
 ```
 
-- Airflow UI: http://localhost:8080 <!-- TODO: confirm user/password (official compose default: airflow / airflow) -->
+- Airflow UI: http://localhost:8080 (user `airflow`, password `airflow`)
 - Enable and trigger `ooth_dag`.
-- Databases from the host: `client_db` on `localhost:5434`, `warehouse_db` on `localhost:5433` <!-- TODO: confirm which port is which -->.
+- To run the pipeline once without Airflow: `docker compose run --rm app`.
+- Databases from the host: `client_db` on `localhost:5434`, `warehouse_db` on `localhost:5433`.
 
 ### Tests
 
 ```bash
-docker compose --profile test up -d
+docker compose --profile test up -d --wait test_client test_warehouse
 pip install -r requirements.txt
 pytest
 ```
@@ -138,16 +147,31 @@ pytest
 
 ## Project structure
 
-<!-- TODO: replace with the real tree (`tree -L 2 -I ".venv|__pycache__|logs"`) -->
-
 ```
 .
-├── airflow/                 # Airflow compose, image and DAG
-├── src/                     # pipeline, database access, queries, schema, seeder
+├── .github/workflows/ci.yaml  # tests on every push
+├── airflow/
+│   ├── dags/ooth_dag.py       # DAG: seed → update → etl
+│   ├── docker-compose.yaml    # Airflow services (included from the root compose)
+│   ├── dockerfile             # Airflow image + project dependencies
+│   └── .env.example
+├── src/
+│   ├── pipeline.py            # extract → validate → load → refresh
+│   ├── validation.py          # Pandera schema (data contract)
+│   ├── queries.py             # SQL builders
+│   ├── database.py            # connection helpers
+│   ├── seed_deliveries.py     # synthetic source data
+│   └── config.py
 ├── tests/
-├── init-client-db/          # source DDL
-├── init-warehouse-db/       # warehouse DDL (facts, quarantine, control, marts, KPI views)
+│   ├── conftest.py
+│   ├── test_unit.py
+│   └── test_integration.py
+├── init-client-db/init.sql     # source DDL
+├── init-warehouse-db/init.sql  # facts, quarantine, control table, marts, KPI views
 ├── docker-compose.yaml
+├── dockerfile
+├── requirements.txt
+├── pyproject.toml              # pytest config
 └── .env.example
 ```
 
@@ -156,11 +180,10 @@ pytest
 ## Known limitations
 
 - A quarantined row that later arrives corrected lands in the facts but stays in quarantine.
-- Ratios over nullable columns (`km_planned`, `fuel_liters`, `weight_kg`) sum the numerator and the denominator over different trips.
 
 ## Roadmap
 
+- [x] Automated tests on every push (CI)
 - [ ] Daily report with KPIs and pipeline health metrics
-- [ ] Automated tests on every push (CI)
 - [ ] Raw data history in Parquet and lower memory use on large loads
 - [ ] Cloud deployment on AWS
